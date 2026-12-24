@@ -193,6 +193,134 @@ The technical proposal describes a Linux-based PoC for **four simulated factorie
 
 These are planned stages in the proposal. They should not be interpreted as completed milestones unless the repository includes corresponding implementation and test evidence.
 
+## 7. Web Digital Twin Implementation and Development Workflow
+
+The Web Digital Twin is organized into four feature branches. Each branch has a clearly defined responsibility so that the team can independently develop the 3D environment, visual effects, user interface, and core system behavior before integrating them into a complete application.
+
+### 7.1 Branch Structure
+
+The repository uses `main` for stable releases and `develop` as the integration branch. All four feature branches are merged into `develop` through pull requests. After integration and testing, `develop` is merged into `main`.
+
+```text
+main
+└── develop
+    ├── feature/environment
+    ├── feature/effects
+    ├── feature/ui
+    └── feature/core
+```
+
+| Branch | Responsibility | Scope |
+|---|---|---|
+| `feature/environment` | 3D environment and scene assets | Build the industrial park, management facilities, the external 5G macro site, the on-site small cell, the Local MEC facility, four factories, roads, terrain, and physical 3D models of network and industrial devices. |
+| `feature/effects` | Visual effects and animation | Implement lighting, shadows, 5G coverage visualization, animated network links, moving data packets, device activity indicators, connection-state transitions, and visual alerts. |
+| `feature/ui` | User interface and dashboards | Build management, mobile network operator, and factory-facing interfaces; display factory and device information, subscription and SLA status, network status, and simulation controls. |
+| `feature/core` | Core system behavior and simulation logic | Implement stakeholder workflows, factory subscriptions, network and device states, data classification and routing, eMBB service handling, UPF path selection, Local MEC delivery, per-factory server selection, tenant isolation, and events consumed by the UI and visual-effects modules. |
+
+### 7.2 Industrial-Park Scenario
+
+The simulated environment contains three main stakeholder groups:
+
+- **Industrial-Park Management Board:** Coordinates factory participation, handles service requests, and identifies suitable locations for network infrastructure.
+- **Mobile Network Operator (MNO):** Provides and operates the shared 5G infrastructure and signs individual SLAs with participating factories.
+- **Factory Tenants:** Subscribe to the shared 5G service according to their connectivity requirements.
+
+The industrial park contains one shared 5G small cell and a Local MEC facility. A 5G macro site is located outside the industrial park.
+
+The four factories contain different industrial workloads and connectivity equipment:
+
+| Factory | Industrial Devices | Connectivity Equipment |
+|---|---|---|
+| Factory 1 | One AI camera | One 5G CPE |
+| Factory 2 | One Autonomous Guided Vehicle (AGV) | One 5G CPE |
+| Factory 3 | Multiple IoT sensors | Existing Wi-Fi network and one 5G Gateway |
+| Factory 4 | AI camera, AGV, and multiple IoT sensors | Existing Wi-Fi network and one 5G Gateway |
+
+For Factories 3 and 4, the existing Wi-Fi infrastructure is retained. The 5G Gateway provides a path for relevant data from existing Wi-Fi-connected devices to reach the shared 5G network. It does not replace the existing Wi-Fi network.
+
+### 7.3 Service Subscription and Deployment Workflow
+
+The intended service workflow is:
+
+1. A factory contacts the Industrial-Park Management Board to request 5G connectivity.
+2. The Management Board coordinates the request with the Mobile Network Operator.
+3. The operator discusses and signs an individual Service Level Agreement (SLA) with the requesting factory.
+4. The Management Board identifies a suitable location near the factory cluster for the shared 5G small cell.
+5. The operator deploys and configures the small cell and the required network and edge resources.
+6. Participating factories connect their devices through their assigned 5G CPEs or 5G Gateways and use the shared 5G service according to their SLAs.
+
+The Management Board coordinates the site and tenant relationship, while the Mobile Network Operator remains responsible for operating the telecommunications network and providing the contracted service.
+
+### 7.4 Example Data-Flow Scenario
+
+The Digital Twin visualizes an AI-camera data flow from Factory 1, labeled **Data A**, as it travels through the shared 5G infrastructure toward the factory's Local MEC environment.
+
+```text
+Factory 1 AI Camera
+        |
+        v
+     5G CPE
+        |
+        |  Classify / label flow as "Data A"
+        v
+       gNB
+        |
+        v
+   5G User Plane
+        |
+        |  eMBB service treatment
+        v
+   Local UPF Path (UPF A)
+        |
+        v
+     Local MEC
+        |
+        v
+ Factory 1 Server
+        |
+        v
+ Tenant-Isolated Network (VLAN / Security Policy)
+```
+
+The data-flow process consists of the following stages:
+
+1. **Data Classification:** The AI camera generates data, which is identified and labeled as `Data A` by the 5G CPE.
+2. **Radio Access:** The CPE transmits Data A through the shared 5G radio access network to the gNB.
+3. **Service Classification:** The network associates Data A with the appropriate service treatment. Since AI-camera video requires high bandwidth, it is modeled as an eMBB traffic flow.
+4. **User-Plane Routing:** Data A is routed through the designated local user-plane path, represented by UPF A.
+5. **Local Edge Processing:** After passing through the UPF, Data A reaches the Local MEC facility.
+6. **Factory Server Selection:** The Local MEC forwards Data A to the server assigned to Factory 1.
+7. **Tenant Isolation:** Tenant-specific routing and security policies, potentially including VLAN separation, help prevent unauthorized access between different factory environments.
+
+The Digital Twin also visualizes alternative routing scenarios when the local UPF path is unavailable or incorrectly configured. Traffic reaching the mobile operator's data center does not automatically become public. Exposure depends on the actual routing, access-control, and security configuration.
+
+The simulation therefore distinguishes between:
+
+- **Local Breakout:** Data is routed through the local UPF to the appropriate factory server at the Local MEC.
+- **Fallback Routing:** Data follows an alternative route when the intended local path is unavailable.
+- **Security Violation:** Data attempts to access a tenant network without the required authorization.
+
+### 7.5 Integration Rules
+
+To reduce merge conflicts and ensure interoperability between modules, the team follows these responsibilities:
+
+- **Environment:** Owns 3D objects, scene layouts, and asset placement. It does not implement network behavior.
+- **Effects:** Reads system states and events from the core module. It does not independently determine packet-routing decisions.
+- **UI:** Displays system information and sends user actions through agreed interfaces. It does not duplicate network simulation rules.
+- **Core:** Owns simulation states, business rules, data-flow decisions, network behavior, and events exposed to other modules.
+
+Before parallel implementation begins, the team should agree on:
+
+- Shared object identifiers and naming conventions.
+- Common data structures and interfaces.
+- Event names and communication mechanisms between modules.
+- Scene and component ownership.
+- Expected inputs and outputs of each module.
+
+All feature branches should be merged into `develop` through pull requests. Reviewers should verify functionality, integration compatibility, and test results before approving a merge.
+
+Only tested and approved changes should be merged from `develop` into `main` to maintain a stable project version.
+
 ## 7. Economic and Deployment Considerations
 
 The shared-infrastructure model is intended to reduce the amount of infrastructure each SME must purchase independently. The proposal models a 10-SME cluster and estimates a **45%–84% reduction in initial capital per SME** under its stated scenarios, before accounting for any additional site or capacity expansion. The model identifies approximately four to five SMEs as a useful cluster range under conservative assumptions.
