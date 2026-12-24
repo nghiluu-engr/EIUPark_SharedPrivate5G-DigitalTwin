@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Park-5G: môi trường 3D khu công nghiệp</title>
+<meta name="claude:search" content="Môi trường 3D tĩnh cho Web Digital Twin Park-5G, mạng 5G riêng dùng chung PNI-NPN trong khu công nghiệp. Người xem xoay, thu phóng, đổi góc camera, mở bên trong bốn nhà máy, xem đường chạy AGV, camera AI, cảm biến, trạm gNB và Local MEC, bật tắt nhãn tên.">
+<style>
+:root{box-sizing:border-box;color-scheme:light;--panel:#fff;--ink:#12262f;--line:#c3d0d5;--on:#0b6e75;--onink:#fff;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--panel:#182a32;--ink:#e6f0f2;--line:#30464f;--on:#55c4c4;--onink:#06181c}}
+:root[data-theme="dark"]{color-scheme:dark;--panel:#182a32;--ink:#e6f0f2;--line:#30464f;--on:#55c4c4;--onink:#06181c}
+*{box-sizing:inherit;margin:0}
+html,body{height:100%}
+body{background:var(--panel);color:var(--ink);font:13px/1.5 "Be Vietnam Pro",system-ui,sans-serif;display:flex;flex-direction:column}
+nav{padding:6px 10px;display:flex;flex-wrap:wrap;gap:4px 14px;border-bottom:1px solid var(--line)}
+nav div{display:flex;flex-wrap:wrap;gap:4px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer}
+button[aria-pressed="true"]{background:var(--on);color:var(--onink);border-color:var(--on)}
+#view{position:relative;flex:1;min-height:0;overflow:hidden;touch-action:none}
+canvas{display:block}
+.tag{position:absolute;transform:translate(-50%,-100%);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:0 6px;white-space:nowrap;pointer-events:none;font-size:12px}
+#note{position:absolute;left:8px;bottom:8px;max-width:min(420px,calc(100% - 16px));background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px;pointer-events:none}
+</style>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<nav>
+<div id="places"></div>
+<div><button id="enter" aria-pressed="false">Xem bên trong</button></div>
+<div id="cams"></div>
+<div><button id="labels" aria-pressed="true">Hiện tên</button><button id="night" aria-pressed="false">Buổi tối</button></div>
+</nav>
+<main id="view"><div id="note" aria-live="polite"></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const view=document.getElementById('view'),note=document.getElementById('note'),enter=document.getElementById('enter');
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(45,1,.5,900);
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;view.prepend(R.domElement);
+const ctl=new THREE.OrbitControls(cam,R.domElement);ctl.enableDamping=true;ctl.maxPolarAngle=1.52;ctl.minDistance=5;ctl.maxDistance=300;
+
+/* Ánh sáng */
+const hemi=new THREE.HemisphereLight(0xffffff,0x556066,.75);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff2dc,.7);sun.position.set(50,80,30);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-90,right:90,top:90,bottom:-90,far:220});scene.add(sun);
+const lamps=[],glows=[];
+
+/* Khối cơ bản */
+const mats={};
+const mat=c=>mats[c]||(mats[c]=new THREE.MeshLambertMaterial({color:c}));
+function mesh(geo,c,x,y,z,p,name){const m=new THREE.Mesh(geo,mat(c));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;if(name)m.name=name;(p||scene).add(m);return m}
+const box=(w,h,d,c,x,y,z,p,n)=>mesh(new THREE.BoxGeometry(w,h,d),c,x,y,z,p,n);
+const cyl=(r,h,c,x,y,z,p,n)=>mesh(new THREE.CylinderGeometry(r,r,h,16),c,x,y,z,p,n);
+function group(name,x,z,p){const g=new THREE.Group();g.name=name;g.position.set(x||0,0,z||0);(p||scene).add(g);return g}
+const tags=[];
+function tag(text,cat,x,y,z,site){const e=document.createElement('div');e.className='tag';e.textContent=text;view.appendChild(e);tags.push({e,cat,site,pos:V(x,y,z)})}
+
+/* Điểm nối cho phần hiệu ứng */
+const anchors={},paths={},agvs=[],updaters=[],listeners=[];
+
+/* Nền, đường, khối đất */
+box(170,1,150,0x8fa08e,0,-1.6,-10);
+[[0,-36,150,6],[0,0,150,6]].forEach(([x,z,w,d])=>box(w,.2,d,0x4b565c,x,-1,z));
+[-11.5,11.5].forEach(x=>box(4,.22,116,0x4b565c,x,-1,-10));
+for(let x=-70;x<=70;x+=7){box(3,.05,.25,0xf1f1e8,x,-.88,0);box(3,.05,.25,0xf1f1e8,x,-.88,-36)}
+function plot(name,x,z,w,d,c){box(w,1,d,0x9a7b5a,x,-.7,z);box(w,.3,d,c||0xb7c2b0,x,-.05,z,null,'plot_'+name)
+  for(const a of [-1,1])for(const b of [-1,1]){cyl(.25,1.4,0x6b4f37,x+a*(w/2-1.2),.8,z+b*(d/2-1.2));mesh(new THREE.SphereGeometry(1.1,10,8),0x4f8a57,x+a*(w/2-1.2),2.2,z+b*(d/2-1.2))}}
+
+/* Hạ tầng: mỗi thứ một khối đất */
+plot('gNB',0,-18,17,22);
+const gnb=group('gNB',0,-18);
+for(let y=1;y<24;y+=2.6){const w=3.2-y*.09;box(w,.25,w,y%5.2<2.6?0xd9534f:0xffffff,0,y,0,gnb)}
+for(const a of [-1,1])for(const b of [-1,1]){const l=cyl(.12,24,0xaab4b8,a*.9,12,b*.9,gnb);l.rotation.z=a*.03;l.rotation.x=-b*.03}
+for(let i=0;i<3;i++){const a=i*2.094,s=box(.8,3.4,.35,0xffffff,Math.sin(a)*1.3,23.5,Math.cos(a)*1.3,gnb,'antenna_'+i);s.rotation.y=a}
+box(3,2,2.4,0xd5dde0,5,1,5,gnb);anchors.gNB=V(0,23.5,-18);tag('Trạm phát sóng gNB','infra',0,27,-18);
+
+plot('MEC',0,18,17,24);
+const mec=group('LocalMEC',0,18);
+box(12,4,9,0x2f7f86,0,2.1,0,mec);box(12.6,.4,9.6,0x1d5359,0,4.3,0,mec);box(2,2.6,.1,0x10262b,0,1.4,4.55,mec);
+[-3,0,3].forEach(x=>cyl(.9,.5,0xd5dde0,x,4.75,-2,mec));
+for(let i=0;i<4;i++){box(1,1.8,.15,0x10262b,[-5,-3,3,5][i],2,4.55,mec);box(.6,.12,.05,0x3dff9a,[-5,-3,3,5][i],2.5,4.66,mec)}
+anchors.MEC=V(0,4.5,18);tag('Local MEC + UPF cục bộ','infra',0,7,18);
+
+function office(name,label,x,z,h,c){plot(name,x,z,28,22);const g=group(name,x,z);
+  box(16,h,10,c,0,h/2,0,g);box(17,.5,11,0x4b565c,0,h+.25,0,g);
+  for(let y=1.8;y<h;y+=2.4)for(let i=-6;i<=6;i+=3){const m=box(1.6,1.2,.1,0x9fd4ee,i,y,5.05,g);glows.push(m)}
+  anchors[name]=V(x,h+1,z);tag(label,'infra',x,h+4,z)}
+office('BQL','Ban quản lý khu công nghiệp',-27,-54,6,0xe0c48f);
+office('MNO','Nhà mạng viễn thông (5GC: AMF, SMF)',27,-54,10,0x8577b8);
+
+/* Đường cáp quang tĩnh: gNB → MEC → nhà mạng */
+function cable(pts,c){const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:c}));scene.add(l);return l}
+cable([V(0,.3,-18),V(0,.3,18)],0xf08a24);
+cable([V(0,.3,-18),V(7,.3,-30),V(7,.3,-54),V(19,.3,-54)],0x8a5cf0);
+
+/* Thiết bị trong xưởng */
+const F={
+ A:{x:-37,z:-18,c:0x5b8fb9,info:'Camera AI kiểm lỗi sản phẩm. Lát mạng eMBB đường lên, kết nối qua 5G CPE. DNN factory-a.'},
+ B:{x:37,z:-18,c:0xc9823f,info:'Xe tự hành AGV. Lát mạng URLLC, độ trễ mục tiêu dưới 20 ms, kết nối qua 5G CPE. DNN factory-b.'},
+ C:{x:-37,z:20,c:0x5f9e78,info:'Cảm biến môi trường và kho lạnh. Lát mạng mMTC: cảm biến → Wi-Fi → 5G gateway. DNN factory-c.'},
+ D:{x:37,z:20,c:0xa5677a,info:'Camera AI, AGV và cảm biến chạy đồng thời. Ba lát mạng đi qua Wi-Fi và 5G gateway. DNN factory-d.'}};
+
+for(const k in F){
+  const f=F[k],{x,z}=f,sx=Math.sign(x),sz=Math.sign(z),hasCam=k==='A'||k==='D',hasAgv=k==='B'||k==='D',hasSen=k==='C'||k==='D',wifi=k>='C';
+  plot(k,x,z,42,30);
+  const root=group('Factory_'+k,x,z),shell=group('shell_'+k,0,0,root),inside=group('interior_'+k,0,0,root);
+  inside.visible=false;f.shell=shell;f.inside=inside;
+  const add=(n,v)=>anchors[k+'.'+n]=v.add(V(x,0,z));
+
+  /* Vỏ ngoài */
+  box(30,7,22,0xdbe2e4,0,3.6,0,shell);box(30.2,1,22.2,f.c,0,6.4,0,shell);
+  for(let i=-10;i<=10;i+=10){const r=box(10,.4,22.4,f.c,i,8.2,0,shell);r.rotation.z=.22;box(.3,2.2,22,0x9fd4ee,i+4.8,8,0,shell)}
+  box(.2,4,6,0x3d4a50,-sx*15.05,2.1,0,shell);
+  for(let i=-11;i<=11;i+=5.5)for(const s of [-1,1])glows.push(box(2.6,1.4,.1,0x9fd4ee,i,4,s*11.05,shell));
+  shell.traverse(o=>o.userData.site=k);
+
+  /* Nền, tường thấp, đèn trần */
+  box(30,.2,22,0xc4c9cb,0,.2,0,inside);
+  for(const s of [-1,1]){box(30,1.6,.3,0xdbe2e4,0,1,s*11,inside);box(.3,1.6,8,0xdbe2e4,s*15,1,-7,inside);box(.3,1.6,8,0xdbe2e4,s*15,1,7,inside)}
+  const lamp=new THREE.PointLight(0xfff1d0,0,34);lamp.position.set(0,9,0);inside.add(lamp);lamps.push(lamp);
+
+  /* CPE hoặc gateway + Wi-Fi */
+  const hx=-sx*13,hz=-sz*9.8;
+  cyl(.12,4,0x7a868c,hx,2.2,hz,inside);
+  box(1.6,1.1,.7,0xf2f4f5,hx,4.5,hz,inside,k+(wifi?'_gateway':'_cpe'));
+  [-.55,.55].forEach(d=>cyl(.07,1.2,0x333f45,hx+d,5.6,hz,inside));
+  add(wifi?'gateway':'cpe',V(hx,4.5,hz));tag(wifi?'5G gateway':'5G CPE','device',x+hx,6.8,z+hz,k);
+  if(wifi){const wz=sz*9.8;cyl(.12,4,0x7a868c,0,2.2,wz,inside);box(1.6,.35,1.1,0x22b8c4,0,4.3,wz,inside,k+'_wifi');
+    [-.5,.5].forEach(d=>cyl(.06,1,0x333f45,d,5,wz,inside));add('wifi',V(0,4.3,wz));tag('Bộ phát Wi-Fi','device',x,6,z+wz,k);
+    const c=cable([V(hx,.4,hz),V(hx,.4,wz),V(0,.4,wz)],0x10262b);scene.remove(c);inside.add(c)}
+
+  /* Dây chuyền và camera AI */
+  if(k!=='C'){box(18,.9,1.6,0x46555c,0,.75,-5.5,inside,k+'_conveyor');
+    for(let i=-7.5;i<=8;i+=3){box(1,.8,1,0xc98d4b,i,1.65,-5.5,inside);box(.3,.6,1.4,0x2b363b,i+1.5,.5,-5.5,inside)}
+    [-6,0,6].forEach(i=>{box(2.4,2,2,0x6e7f87,i,1.3,-8.6,inside)})}
+  if(hasCam)[-6,0,6].forEach((i,n)=>{for(const s of [-1,1])box(.25,4,.25,0xd9a521,i,2.2,-5.5+s*1.5,inside);
+    box(.3,.25,3.3,0xd9a521,i,4.2,-5.5,inside);box(.7,.5,.8,0x1c2428,i,3.8,-5.5,inside,k+'_camera_'+(n+1));cyl(.18,.3,0x3fa9f5,i,3.45,-5.5,inside);
+    add('camera'+(n+1),V(i,3.8,-5.5));if(n===0)tag('Camera AI','device',x+i,5.4,z-5.5,k)});
+
+  /* Đường chạy AGV */
+  if(hasAgv){
+    const loop=[[-11,-1.5],[11,-1.5],[11,7],[-11,7]];
+    paths[k]=loop.map(([a,b])=>V(x+a,.3,z+b));
+    loop.forEach((p,i)=>{const q=loop[(i+1)%4],w=Math.abs(q[0]-p[0]),d=Math.abs(q[1]-p[1]);
+      box(w+1.8,.04,d+1.8,0xf2c430,(p[0]+q[0])/2,.32+i*.002,(p[1]+q[1])/2,inside);
+      box(w?w+1.4:1.4,.05,d?d+1.4:1.4,0x56636a,(p[0]+q[0])/2,.34+i*.002,(p[1]+q[1])/2,inside)});
+    [[-11,-1.5],[11,7]].forEach(([a,b],n)=>{const g=group(k+'_agv_'+(n+1),a,b,inside);
+      box(2.4,.7,1.6,0xf0a020,0,.9,0,g);box(1.3,.9,1.1,0x8a6a45,0,1.7,0,g);cyl(.22,.35,0x1c2428,.95,1.45,0,g);
+      for(const i of [-.8,.8])for(const j of [-.8,.8])box(.5,.5,.25,0x1c2428,i,.6,j,g);
+      agvs.push({id:g.name,factory:k,object:g})});
+    box(2.4,1.8,.8,0x2f7f86,-5,1.1,9.6,inside,k+'_charger');tag('Trạm sạc AGV','device',x-5,3.2,z+9.6,k);
+    tag('Đường chạy AGV','device',x+4,1.4,z+7,k)}
+  /* Kệ hàng cho B */
+  if(k==='B')for(const i of [-7,0,7]){for(let y=.6;y<4;y+=1.4){box(5,.15,1.6,0x3f6f9f,i,y,2.8,inside);for(let j=-1.5;j<=1.5;j+=1.5)box(1.1,.9,1.1,0xc98d4b,i+j,y+.55,2.8,inside)}}
+
+  /* Cảm biến và kho lạnh */
+  if(hasSen){
+    if(k==='C'){for(const i of [-8,6]){box(8,3.4,6,0xdff1f7,i,2,-4,inside);box(1.8,2.4,.15,0x3f7f9f,i,1.5,-.95,inside)}
+      for(const i of [-8,0,8])box(4,1.6,2,0x6f8f7a,i,1.1,4,inside)}
+    const list=k==='C'?[[-13,-4],[-2,-4],[0,-4],[12,-4],[-8,1],[6,1],[-8,6.5],[8,6.5]]:[[-13,3],[13,2],[-10,9.5],[10,-9.5]];
+    list.forEach(([a,b],n)=>{cyl(.1,2.6,0x7a868c,a,1.5,b,inside);mesh(new THREE.SphereGeometry(.45,12,10),0x2fbf71,a,3,b,inside,k+'_sensor_'+(n+1));add('sensor'+(n+1),V(a,3,b))});
+    tag('Cảm biến môi trường','device',x+list[0][0],4.6,z+list[0][1],k)}
+  inside.traverse(o=>o.userData.site=k);
+  tag('Nhà máy '+k,'factory',x,12,z,null);
+}
+
+/* Camera và điều hướng */
+let current=null,open=false,goal=null,mode=0;
+let labels=true;
+const VIEWS=['Góc chéo','Từ trên xuống','Ngang tầm mắt'];
+function fly(instant){
+  const f=F[current],n=cam.aspect<1?1.8:1;
+  const t=f?V(f.x,2,f.z):V(0,2,-12);
+  const off=f?[V(open?0:-Math.sign(f.x)*26,open?28:22,32),V(0,52,.1),V(0,6,30)][mode]:[V(0,90,108),V(0,165,.1),V(75,24,85)][mode];
+  goal={t,p:off.multiplyScalar(n).add(t)};
+  if(instant){cam.position.copy(goal.p);ctl.target.copy(goal.t);goal=null}
+}
+function refresh(){
+  for(const k in F){F[k].inside.visible=open;F[k].shell.visible=!open}
+  enter.setAttribute('aria-pressed',open);enter.textContent=open?'Đóng bên trong':'Xem bên trong';
+  note.textContent=current?'Nhà máy '+current+'. '+F[current].info:'Kéo để xoay, cuộn hoặc chụm để thu phóng. Bấm một nhà máy để lại gần.';
+  [...places.children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===(current||'')));
+  listeners.forEach(fn=>fn({factory:current,open}));
+}
+function select(k){current=F[k]?k:null;refresh();fly()}
+function setOpen(v){open=!!v;refresh()}
+const places=document.getElementById('places'),cams=document.getElementById('cams');
+function button(p,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;p.appendChild(b);return b}
+['','A','B','C','D'].forEach(k=>button(places,k?'Nhà máy '+k:'Toàn cảnh',()=>select(k)).dataset.k=k);
+VIEWS.forEach((t,i)=>button(cams,t,()=>{mode=i;fly()}));
+enter.onclick=()=>setOpen(!open);
+const lab=document.getElementById('labels');
+lab.onclick=()=>{labels=!labels;lab.setAttribute('aria-pressed',labels)};
+const night=document.getElementById('night');
+function light(dark){scene.background=new THREE.Color(dark?0x0d1826:0xcfe2ea);hemi.intensity=dark?.28:.75;sun.intensity=dark?.12:.7;
+  lamps.forEach(l=>l.intensity=dark?1:.15);glows.forEach(m=>{m.material.emissive.setHex(dark?0xc9a24a:0)})}
+night.onclick=()=>{const d=night.getAttribute('aria-pressed')!=='true';night.setAttribute('aria-pressed',d);light(d)};
+ctl.addEventListener('start',()=>goal=null);
+let down;
+R.domElement.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+R.domElement.addEventListener('pointerup',e=>{
+  if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5)return;
+  const r=R.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},cam);
+  const hit=ray.intersectObjects(scene.children,true)[0];
+  if(hit&&hit.object.userData.site)select(hit.object.userData.site);
+});
+
+/* API cho bạn phụ trách hiệu ứng */
+window.Park5G={scene,camera:cam,anchors,paths,agvs,select,setOpen,
+  onUpdate:fn=>updaters.push(fn),          // fn(dt giây)
+  onViewChange:fn=>listeners.push(fn),     // fn({factory, open})
+  get:name=>scene.getObjectByName(name)};
+
+new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;R.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}).observe(view);
+cam.aspect=view.clientWidth/view.clientHeight;cam.updateProjectionMatrix();
+light(false);refresh();fly(true);
+const clock=new THREE.Clock();
+(function loop(){
+  requestAnimationFrame(loop);
+  const dt=clock.getDelta();updaters.forEach(fn=>fn(dt));
+  if(goal){cam.position.lerp(goal.p,.08);ctl.target.lerp(goal.t,.08);if(cam.position.distanceTo(goal.p)<.3)goal=null}
+  ctl.update();R.render(scene,cam);
+  tags.forEach(a=>{const p=a.pos.clone().project(cam);
+    const vis=p.z<1&&labels&&(a.cat!=='device'||open);
+    a.e.style.display=vis?'':'none';a.e.style.left=(p.x+1)/2*view.clientWidth+'px';a.e.style.top=(1-p.y)/2*view.clientHeight+'px'});
+})();
+</script>
+</body>
+</html>
