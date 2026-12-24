@@ -27,12 +27,16 @@ canvas{display:block}
 .row output{min-width:22px;text-align:center}
 .row button{width:30px}
 button:disabled{opacity:.4;cursor:default}
+:root:root{color-scheme:light;--panel:#f3f8f9;--ink:#163a40;--line:#b4ccd2;--on:#2f7f86;--onink:#fff}
+nav{background:linear-gradient(180deg,#8fc3cf 0%,#cfe2ea 100%);border-bottom:none}
+nav strong{color:#10383d}
+button[aria-pressed="true"]{background:linear-gradient(135deg,#3b9ca3,#1d5359);border-color:transparent}
 </style>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;700&display=swap" rel="stylesheet">
 </head>
 <body>
 <nav>
-<strong style="flex-basis:100%;font-size:15px">EIU_Park5G · Park-5G: MẠNG 5G RIÊNG DÙNG CHUNG TRONG KHU CÔNG NGHIỆP VÀ BẢN SAO SỐ</strong>
+<strong style="flex-basis:100%;font-size:15px">PARK-5G</strong>
 <div id="places"></div>
 <div><button id="enter" aria-pressed="false">Xem bên trong</button></div>
 <div id="cams"></div>
@@ -260,5 +264,6 @@ const clock=new THREE.Clock();
 })();
 </script>
 <script src="park5g-effects.js"></script>
+<script src="park5g-logic.js"></script>
 </body>
 </html>
