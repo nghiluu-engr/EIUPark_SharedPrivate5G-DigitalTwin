@@ -1,4 +1,4 @@
-# Park-5G
+# Park-5G Model
 
 ![REV WIC logo](docs/images/rev-wic-logo.png)
 
