@@ -31,6 +31,9 @@ button:disabled{opacity:.4;cursor:default}
 nav{background:linear-gradient(180deg,#8fc3cf 0%,#cfe2ea 100%);border-bottom:none}
 nav strong{color:#10383d}
 button[aria-pressed="true"]{background:linear-gradient(135deg,#3b9ca3,#1d5359);border-color:transparent}
+body:has(#night[aria-pressed="true"]){color-scheme:dark;--panel:#14252f;--ink:#e8f3f5;--line:#2e4a57;--on:#2f9aa3;--onink:#fff}
+body:has(#night[aria-pressed="true"]) nav{background:linear-gradient(180deg,#1d4650 0%,#0d1826 100%)}
+body:has(#night[aria-pressed="true"]) nav strong{color:#e8f3f5}
 </style>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;700&display=swap" rel="stylesheet">
 </head>
