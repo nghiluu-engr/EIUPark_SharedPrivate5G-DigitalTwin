@@ -450,6 +450,16 @@
           }
         }
 
+        let activeAgvsAfter = 0;
+        for (const fid of PARK5G_SPEC.FACTORY_IDS) {
+          const f = this.config.factories[fid];
+          if (f.enabled) activeAgvsAfter += f.agvs;
+        }
+        if (activeAgvsAfter === 0) {
+          this.agvRttSamples = [];
+          this.agvPredSamples = [];
+        }
+
         this._cachedSnapshot = this._buildSnapshot();
         return this._cachedSnapshot;
       } catch (err) {
@@ -1016,9 +1026,13 @@
         const addSensors = Math.max(0, Math.round(proposal.addSensors || 0));
         const isEnablingFactory = Boolean(proposal.enableFactory);
         const reqBitrate = proposal.cameraBitrateMbps || this.config.factories[fid].cameraBitrateMbps || PARK5G_SPEC.DEFAULT_CAM_MBPS;
+        const addedParts = [];
+        if (addCameras > 0) addedParts.push(`+${addCameras} cam`);
+        if (addAgvs > 0) addedParts.push(`+${addAgvs} AGV`);
+        if (addSensors > 0) addedParts.push(`+${addSensors} IoT`);
         const targetDesc = isEnablingFactory
           ? `bật ${fid} (${this.config.factories[fid].cameras + addCameras} cam, ${this.config.factories[fid].agvs + addAgvs} AGV)`
-          : `(+${addCameras} cam, +${addAgvs} AGV) tại ${fid}`;
+          : `(${addedParts.length > 0 ? addedParts.join(', ') : 'cấu hình mới'}) tại ${fid}`;
 
         // Helper to run 1ms shadow simulation under PRIORITY slicing
         const simulateCandidate = (overrideAllBitrateMbps = null, deferIotWindowSec = null) => {
@@ -1222,9 +1236,9 @@
 
       // 7 Mandatory SLA Constraints (00_SPEC_LOCK.md Section 5.1)
       const c1UplinkBudget = budget.uplinkTotalMbps <= budget.budgetMbps + 1e-9;
-      const c2AgvLatency = agvD95Ms < PARK5G_SPEC.SLA.d95MaxMs;
+      const c2AgvLatency = budget.totalAgvs === 0 || agvD95Ms < PARK5G_SPEC.SLA.d95MaxMs;
       // With zero loss, Wilson upper = z^2/(n+z^2) < 0.1% needs n >= 3838; below that only observed loss is judged.
-      const c3AgvLossWilson = agvLossRate < PARK5G_SPEC.SLA.lossMax && (agvWindowSent < 3838 || wilsonUpper95 < PARK5G_SPEC.SLA.lossMax);
+      const c3AgvLossWilson = budget.totalAgvs === 0 || (agvLossRate < PARK5G_SPEC.SLA.lossMax && (agvWindowSent < 3838 || wilsonUpper95 < PARK5G_SPEC.SLA.lossMax));
       // Goodput ratio alone lets bitrate drop arbitrarily, so also enforce the AI bitrate floor.
       const bitrateOk = Object.values(this.config.factories).every((f) => !f.enabled || f.cameras === 0 || f.cameraBitrateMbps >= PARK5G_SPEC.MIN_SAFE_AI_BITRATE_MBPS);
       const c4VideoGoodput = budget.totalCameras === 0 || (bitrateOk && videoGoodputMbps >= gMinMbps);

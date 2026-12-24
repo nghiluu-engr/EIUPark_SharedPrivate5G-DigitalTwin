@@ -123,9 +123,12 @@
   function buildSceneAdapter() {
     const gnbObj = P5G.get('gNB');
     const mecObj = P5G.get('LocalMEC');
+    const mnoObj = P5G.get('MNO');
     const gnbTop = P5G.anchors.gNB ? P5G.anchors.gNB.clone() : new THREE.Vector3(0, 23.5, -18);
     const mecTop = P5G.anchors.MEC ? P5G.anchors.MEC.clone() : new THREE.Vector3(0, 4.5, 18);
     const mecBase = mecObj ? mecObj.position.clone() : new THREE.Vector3(0, 0, 18);
+    const mnoBase = mnoObj ? mnoObj.position.clone() : new THREE.Vector3(27, 0, -54);
+    const mnoTop = P5G.anchors.MNO ? P5G.anchors.MNO.clone() : new THREE.Vector3(27, 11, -54);
 
     const factories = {};
     for (const fid of FACTORY_IDS) {
@@ -152,24 +155,34 @@
       const roofAgv = rootPos.clone().add(new THREE.Vector3(-sx * 11.5, 9.4, 0));
       const roofIot = rootPos.clone().add(new THREE.Vector3(-sx * 4.5, 9.6, sz * 6.0));
 
-      // Interior fallback anchors (used when roofs are open)
-      const cpeKey = letter + (letter >= 'C' ? '.gateway' : '.cpe');
-      const gwWorld = P5G.anchors[cpeKey]
+      // Interior relay anchors (CPE for A/B; Wi-Fi -> 5G Gateway for C/D)
+      const isWifiSite = letter >= 'C';
+      const cpeKey = letter + (isWifiSite ? '.gateway' : '.cpe');
+      const cpeAnchor = P5G.anchors[cpeKey]
         ? P5G.anchors[cpeKey].clone()
         : rootPos.clone().add(new THREE.Vector3(-sx * 13, 4.5, -sz * 9.8));
+      const wifiKey = letter + '.wifi';
+      const wifiAnchor = isWifiSite
+        ? (P5G.anchors[wifiKey]
+            ? P5G.anchors[wifiKey].clone()
+            : rootPos.clone().add(new THREE.Vector3(0, 4.3, sz * 9.8)))
+        : null;
       const interiorCam = rootPos.clone().add(new THREE.Vector3(0, 4.5, -5.5));
       const interiorIot = rootPos.clone().add(new THREE.Vector3(0, 3.6, sz * 9.2));
 
       factories[fid] = {
         fid,
         letter,
+        isWifiSite,
         root,
         shell,
         interior,
         bounds,
         center: rootPos.clone().add(new THREE.Vector3(0, 4.5, 0)),
+        cpeAnchor,
+        wifiAnchor,
         roofAnchors: { video: roofCam, agv: roofAgv, iot: roofIot },
-        interiorAnchors: { video: interiorCam, agv: gwWorld, iot: interiorIot },
+        interiorAnchors: { video: interiorCam, agv: cpeAnchor, iot: interiorIot },
         agvPath: Array.isArray(P5G.paths[letter])
           ? P5G.paths[letter].map((p) => p.clone())
           : [],
@@ -181,6 +194,7 @@
       infra: {
         gnb: { group: gnbObj, antennaTop: gnbTop },
         mec: { group: mecObj, base: mecBase, top: mecTop },
+        mno: { group: mnoObj, base: mnoBase, top: mnoTop },
       },
       cameraPresets: CAMERA_PRESETS,
     };
@@ -236,16 +250,19 @@
         agvCongested: new THREE.Color(0xf43f5e),
         iotNormal: new THREE.Color(0x34d399),
         iotBurst: new THREE.Color(0x6ee7b7),
+        mnoLeak: new THREE.Color(0xff4d2a),
+        mnoLeakAlt: new THREE.Color(0xfb7185),
       };
 
       this.burstBoostTimer = 0;
       this.accessCurves = {};
       this.guideLines = {};
       this.packets = [];
-      this._curveSegs = 22;
+      this._curveSegs = 28;
       this._tmpVec = new THREE.Vector3();
       this._tmpPt = new THREE.Vector3();
       this._isOpen = false;
+      this.localUpfEnabled = true;
 
       this._buildBackhaulCurves();
       this._buildAccessPaths();
@@ -255,6 +272,10 @@
 
     setRoofOpen(open) {
       this._isOpen = !!open;
+    }
+
+    setLocalUpfEnabled(enabled) {
+      this.localUpfEnabled = !!enabled;
     }
 
     _buildBackhaulCurves() {
@@ -321,6 +342,30 @@
         this.group.add(tube);
         this.backhaulTubes[slice] = tube;
       }
+
+      // Public MNO leak backhaul curve following purple fiber cable gNB -> MNO Data Center
+      const pMno = this.adapter.infra.mno.top.clone();
+      this.backhaulMnoLeak = new THREE.CatmullRomCurve3([
+        pGnb.clone(),
+        new THREE.Vector3(7, 17.5, -30),
+        new THREE.Vector3(7, 13.8, -54),
+        new THREE.Vector3(19, 12.2, -54),
+        pMno,
+      ]);
+
+      this.mnoLeakLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(this.backhaulMnoLeak.getPoints(44)),
+        new THREE.LineBasicMaterial({ color: 0xff4d2a, transparent: true, opacity: 0.9 })
+      );
+      this.mnoLeakLine.visible = false;
+      this.group.add(this.mnoLeakLine);
+
+      this.mnoLeakTube = new THREE.Mesh(
+        new THREE.TubeGeometry(this.backhaulMnoLeak, 40, 0.52, 8, false),
+        new THREE.MeshBasicMaterial({ color: 0xff4d2a, transparent: true, opacity: 0.34 })
+      );
+      this.mnoLeakTube.visible = false;
+      this.group.add(this.mnoLeakTube);
     }
 
     _buildAccessPaths() {
@@ -336,9 +381,25 @@
 
         for (const slice of ['video', 'agv', 'iot']) {
           const start = f.roofAnchors[slice].clone();
-          const mid = start.clone().lerp(gnbTop, 0.5);
-          mid.y += Math.max(4.0, start.distanceTo(gnbTop) * archHeights[slice]);
-          const curve = new THREE.CatmullRomCurve3([start, mid, gnbTop.clone()]);
+          const arch = Math.max(4.0, start.distanceTo(gnbTop) * archHeights[slice]);
+          // Pre-allocate exact control point count for in-place updates:
+          // - A, B (4 pts): device -> cpe -> midAir -> gNB
+          // - C, D (5 pts): device -> wifi -> gateway -> midAir -> gNB
+          const pts = f.isWifiSite
+            ? [
+                start.clone(),
+                start.clone().lerp(gnbTop, 0.25).add(new THREE.Vector3(0, arch * 0.65, 0)),
+                start.clone().lerp(gnbTop, 0.5).add(new THREE.Vector3(0, arch, 0)),
+                start.clone().lerp(gnbTop, 0.75).add(new THREE.Vector3(0, arch * 0.72, 0)),
+                gnbTop.clone(),
+              ]
+            : [
+                start.clone(),
+                start.clone().lerp(gnbTop, 0.33).add(new THREE.Vector3(0, arch * 0.85, 0)),
+                start.clone().lerp(gnbTop, 0.67).add(new THREE.Vector3(0, arch * 0.82, 0)),
+                gnbTop.clone(),
+              ];
+          const curve = new THREE.CatmullRomCurve3(pts);
           this.accessCurves[fid][slice] = curve;
 
           const line = new THREE.Line(
@@ -416,13 +477,9 @@
       this.burstBoostTimer = isActive ? 2.4 : 0;
     }
 
-    _updateCurveStartInPlace(fid, slice, startWorld, archFactor) {
-      const gnbTop = this.adapter.infra.gnb.antennaTop;
+    _flushCurveLineInPlace(fid, slice) {
       const curve = this.accessCurves[fid][slice];
-      curve.points[0].copy(startWorld);
-      curve.points[1].copy(startWorld).lerp(gnbTop, 0.5);
-      curve.points[1].y += Math.max(4.0, startWorld.distanceTo(gnbTop) * archFactor);
-
+      curve.updateArcLengths();
       // Update pre-allocated BufferAttribute IN PLACE (no setFromPoints per frame)
       const posAttr = this.guideLines[fid][slice].geometry.attributes.position;
       const segs = this._curveSegs;
@@ -433,6 +490,57 @@
       posAttr.needsUpdate = true;
     }
 
+    _updateCurveClosedInPlace(fid, slice, startWorld, archFactor) {
+      const gnbTop = this.adapter.infra.gnb.antennaTop;
+      const curve = this.accessCurves[fid][slice];
+      const pts = curve.points;
+      const arch = Math.max(4.0, startWorld.distanceTo(gnbTop) * archFactor);
+
+      if (pts.length === 5) {
+        pts[0].copy(startWorld);
+        pts[1].copy(startWorld).lerp(gnbTop, 0.25);
+        pts[1].y += arch * 0.65;
+        pts[2].copy(startWorld).lerp(gnbTop, 0.5);
+        pts[2].y += arch;
+        pts[3].copy(startWorld).lerp(gnbTop, 0.75);
+        pts[3].y += arch * 0.72;
+        pts[4].copy(gnbTop);
+      } else {
+        pts[0].copy(startWorld);
+        pts[1].copy(startWorld).lerp(gnbTop, 0.33);
+        pts[1].y += arch * 0.85;
+        pts[2].copy(startWorld).lerp(gnbTop, 0.67);
+        pts[2].y += arch * 0.82;
+        pts[3].copy(gnbTop);
+      }
+      this._flushCurveLineInPlace(fid, slice);
+    }
+
+    _updateCurveOpenInPlace(fid, slice, deviceWorld, fAd, archFactor) {
+      const gnbTop = this.adapter.infra.gnb.antennaTop;
+      const curve = this.accessCurves[fid][slice];
+      const pts = curve.points;
+      const cpe = fAd.cpeAnchor;
+
+      if (fAd.isWifiSite && fAd.wifiAnchor && pts.length === 5) {
+        // C, D: device -> Wi-Fi -> 5G Gateway -> midAir -> gNB
+        pts[0].copy(deviceWorld);
+        pts[1].copy(fAd.wifiAnchor);
+        pts[2].copy(cpe);
+        pts[3].copy(cpe).lerp(gnbTop, 0.5);
+        pts[3].y += Math.max(4.0, cpe.distanceTo(gnbTop) * archFactor);
+        pts[4].copy(gnbTop);
+      } else {
+        // A, B: device -> 5G CPE -> midAir -> gNB
+        pts[0].copy(deviceWorld);
+        pts[1].copy(cpe);
+        pts[2].copy(cpe).lerp(gnbTop, 0.5);
+        pts[2].y += Math.max(4.0, cpe.distanceTo(gnbTop) * archFactor);
+        pts[3].copy(gnbTop);
+      }
+      this._flushCurveLineInPlace(fid, slice);
+    }
+
     update(dt, elapsed, snapshot) {
       if (!snapshot) return;
 
@@ -441,15 +549,30 @@
       }
 
       const isFifo = snapshot.mode === 'FIFO';
+      const isMnoLeak = !this.localUpfEnabled;
       const isAgvCongested = !snapshot.slaChecks.agvLatency || !snapshot.slaChecks.agvLossWilson;
       const isIotBurst = snapshot.sensorWindowSec === 1 || this.burstBoostTimer > 0;
+      const leakFlash = 0.5 + 0.5 * Math.sin(elapsed * 14);
 
-      // Toggle 1 unified FIFO pipe vs 3 separated S-NSSAI lanes
-      this.fifoBackhaulLine.visible = isFifo;
-      this.fifoTube.visible = isFifo;
-      for (const slice of ['video', 'agv', 'iot']) {
-        this.backhaulGuideLines[slice].visible = !isFifo;
-        this.backhaulTubes[slice].visible = !isFifo;
+      // Toggle backhaul visuals: Public MNO Leak vs FIFO pipe vs 3 separated S-NSSAI lanes
+      this.mnoLeakLine.visible = isMnoLeak;
+      this.mnoLeakTube.visible = isMnoLeak;
+      if (isMnoLeak) {
+        this.mnoLeakLine.material.opacity = 0.55 + 0.45 * leakFlash;
+        this.mnoLeakTube.material.opacity = 0.18 + 0.28 * leakFlash;
+        this.fifoBackhaulLine.visible = false;
+        this.fifoTube.visible = false;
+        for (const slice of ['video', 'agv', 'iot']) {
+          this.backhaulGuideLines[slice].visible = false;
+          this.backhaulTubes[slice].visible = false;
+        }
+      } else {
+        this.fifoBackhaulLine.visible = isFifo;
+        this.fifoTube.visible = isFifo;
+        for (const slice of ['video', 'agv', 'iot']) {
+          this.backhaulGuideLines[slice].visible = !isFifo;
+          this.backhaulTubes[slice].visible = !isFifo;
+        }
       }
 
       // Animate gNB radio pulse rings
@@ -458,7 +581,9 @@
         const rad = 2.0 + r.phase * r.maxRadius;
         r.mesh.scale.set(rad, rad, 1);
         r.mesh.material.opacity = (1 - r.phase) * 0.30;
-        r.mesh.material.color.setHex(snapshot.isCongested ? 0xf43f5e : 0x38bdf8);
+        r.mesh.material.color.setHex(
+          isMnoLeak ? 0xff4d2a : (snapshot.isCongested ? 0xf43f5e : 0x38bdf8)
+        );
       }
 
       // Map first live AGV object per factory letter for live open-roof tracking
@@ -472,7 +597,7 @@
         }
       }
 
-      // Update access guide lines & endpoints (roof CPE when closed, real device/AGV when open)
+      // Update access guide lines & endpoints (roof CPE when closed, device -> relay -> gNB when open)
       for (const fid of FACTORY_IDS) {
         const fSnap = snapshot.factories[fid];
         const fAd = this.adapter.factories[fid];
@@ -486,21 +611,21 @@
         if (!enabled) continue;
 
         if (this._isOpen) {
-          this._updateCurveStartInPlace(fid, 'video', fAd.interiorAnchors.video, 0.18);
-          this._updateCurveStartInPlace(fid, 'iot', fAd.interiorAnchors.iot, 0.24);
+          this._updateCurveOpenInPlace(fid, 'video', fAd.interiorAnchors.video, fAd, 0.18);
+          this._updateCurveOpenInPlace(fid, 'iot', fAd.interiorAnchors.iot, fAd, 0.24);
 
           const liveAgv = firstAgvByLetter[fAd.letter];
           if (liveAgv) {
             liveAgv.getWorldPosition(this._tmpVec);
             this._tmpVec.y += 1.6;
-            this._updateCurveStartInPlace(fid, 'agv', this._tmpVec, 0.12);
+            this._updateCurveOpenInPlace(fid, 'agv', this._tmpVec, fAd, 0.12);
           } else {
-            this._updateCurveStartInPlace(fid, 'agv', fAd.interiorAnchors.agv, 0.12);
+            this._updateCurveOpenInPlace(fid, 'agv', fAd.interiorAnchors.agv, fAd, 0.12);
           }
         } else {
-          this._updateCurveStartInPlace(fid, 'video', fAd.roofAnchors.video, 0.18);
-          this._updateCurveStartInPlace(fid, 'agv', fAd.roofAnchors.agv, 0.12);
-          this._updateCurveStartInPlace(fid, 'iot', fAd.roofAnchors.iot, 0.24);
+          this._updateCurveClosedInPlace(fid, 'video', fAd.roofAnchors.video, 0.18);
+          this._updateCurveClosedInPlace(fid, 'agv', fAd.roofAnchors.agv, 0.12);
+          this._updateCurveClosedInPlace(fid, 'iot', fAd.roofAnchors.iot, 0.24);
         }
 
         this.guideLines[fid].agv.material.color.copy(
@@ -508,7 +633,7 @@
         );
       }
 
-      const flashFactor = 0.5 + 0.5 * Math.sin(elapsed * 14);
+      const flashFactor = leakFlash;
 
       // Advance packet particles
       for (const p of this.packets) {
@@ -574,6 +699,11 @@
         let pos;
         if (p.t < 1.0) {
           pos = this.accessCurves[p.fid][p.slice].getPointAt(p.t);
+        } else if (isMnoLeak) {
+          pos = this.backhaulMnoLeak.getPointAt(p.t - 1.0);
+          p.mat.color.copy(this.colors.mnoLeak).lerp(this.colors.mnoLeakAlt, flashFactor);
+          p.mat.opacity = 0.55 + 0.45 * flashFactor;
+          scale = 1.25;
         } else {
           const backCurve = isFifo ? this.backhaulShared : this.backhaulSliced[p.slice];
           pos = backCurve.getPointAt(p.t - 1.0);
@@ -785,9 +915,76 @@
       this.group.name = 'park5g_security_and_alerts';
       this.scene.add(this.group);
 
+      this.localUpfEnabled = true;
+
       this._buildBottleneckMonitor();
+      this._buildLocalMecVlanLabel();
+      this._buildMnoLeakAlert();
       this._buildCacRipple();
       this._buildCrossDnnShieldSystem();
+    }
+
+    setLocalUpfEnabled(enabled) {
+      this.localUpfEnabled = !!enabled;
+    }
+
+    _buildLocalMecVlanLabel() {
+      const mecBase = this.adapter.infra.mec.base;
+      this.mecVlanSprite = createEffectBadgeSprite(
+        'Server A|B|C|D · VLAN LOCKED',
+        'rgba(6, 78, 59, 0.88)',
+        '#34d399',
+        '#d1fae5'
+      );
+      this.mecVlanSprite.scale.set(17.5, 3.3, 1);
+      this.mecVlanSprite.position.set(mecBase.x, this.barBaseY + this.barMaxHeight + 2.8, mecBase.z);
+      this.group.add(this.mecVlanSprite);
+    }
+
+    _buildMnoLeakAlert() {
+      const mnoBase = this.adapter.infra.mno.base;
+      const mnoTop = this.adapter.infra.mno.top;
+
+      this.mnoLeakGroup = new THREE.Group();
+      this.mnoLeakGroup.visible = false;
+
+      this.mnoAlertRing = new THREE.Mesh(
+        new THREE.RingGeometry(12.2, 14.2, 56),
+        new THREE.MeshBasicMaterial({
+          color: 0xff4d2a,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.88,
+        })
+      );
+      this.mnoAlertRing.rotation.x = -Math.PI / 2;
+      this.mnoAlertRing.position.set(mnoBase.x, 0.45, mnoBase.z);
+      this.mnoLeakGroup.add(this.mnoAlertRing);
+
+      this.mnoPulseRing = new THREE.Mesh(
+        new THREE.RingGeometry(14.3, 15.9, 56),
+        new THREE.MeshBasicMaterial({
+          color: 0xf43f5e,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.5,
+        })
+      );
+      this.mnoPulseRing.rotation.x = -Math.PI / 2;
+      this.mnoPulseRing.position.set(mnoBase.x, 0.5, mnoBase.z);
+      this.mnoLeakGroup.add(this.mnoPulseRing);
+
+      this.mnoLeakSprite = createEffectBadgeSprite(
+        'PUBLIC LEAK! Data → MNO Data Center',
+        'rgba(127, 29, 29, 0.94)',
+        '#ff6b4a',
+        '#ffe4e6'
+      );
+      this.mnoLeakSprite.scale.set(28, 5.2, 1);
+      this.mnoLeakSprite.position.set(mnoBase.x, mnoTop.y + 6.5, mnoBase.z);
+      this.mnoLeakGroup.add(this.mnoLeakSprite);
+
+      this.group.add(this.mnoLeakGroup);
     }
 
     _buildBottleneckMonitor() {
@@ -1103,6 +1300,25 @@
         setBarFill(this.sliceBars.iot, Math.max(snapshot.queues.iotPct, snapshot.sensorWindowSec === 1 ? 85 : 14));
       }
 
+      // Local MEC VLAN label (hidden if Local UPF is off or DNN isolation breached)
+      if (this.mecVlanSprite) {
+        this.mecVlanSprite.visible = this.localUpfEnabled && snapshot.eAccess === 0;
+      }
+
+      // Public MNO Leak warning ring & sprite when Local UPF is turned OFF
+      if (this.mnoLeakGroup) {
+        this.mnoLeakGroup.visible = !this.localUpfEnabled;
+        if (!this.localUpfEnabled) {
+          const leakFlash = 0.5 + 0.5 * Math.sin(elapsed * 12);
+          this.mnoAlertRing.material.opacity = 0.55 + 0.45 * leakFlash;
+          const p = (elapsed * 1.15) % 1;
+          const s = 1.0 + 0.48 * p;
+          this.mnoPulseRing.scale.set(s, s, 1);
+          this.mnoPulseRing.material.opacity = (1 - p) * 0.8;
+          this.mnoLeakSprite.material.opacity = 0.8 + 0.2 * leakFlash;
+        }
+      }
+
       // Animate CAC ripple
       if (this.cacRippleTimer > 0) {
         this.cacRippleTimer = Math.max(0, this.cacRippleTimer - dt * 1.15);
@@ -1302,6 +1518,10 @@
           },
           onTogglePause: (paused) => {
             isPaused = paused;
+          },
+          onToggleLocalUpf: (enabled) => {
+            trafficFlows.setLocalUpfEnabled(enabled);
+            securityAndAlerts.setLocalUpfEnabled(enabled);
           },
         })
       : null;

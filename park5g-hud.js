@@ -58,10 +58,12 @@
         onCacDecision: callbacks.onCacDecision || (() => {}),
         onConfigChange: callbacks.onConfigChange || (() => {}),
         onTogglePause: callbacks.onTogglePause || (() => {}),
+        onToggleLocalUpf: callbacks.onToggleLocalUpf || (() => {}),
       };
 
       this.activeCameraPreset = 'overview';
       this.activeScenario = 'sc1';
+      this.localUpfEnabled = true;
       this.isPaused = false;
       this.leftPanelOpen = true;
       this.rightPanelOpen = true;
@@ -192,10 +194,16 @@
                 <span id="hud-trig-burst-tag" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-400">W=60s</span>
               </button>
               <div class="grid grid-cols-1 gap-1">
-                <button id="hud-trig-dnn-iso" class="w-full py-1.5 px-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10.5px] font-medium flex items-center justify-between transition cursor-pointer">
-                  <span>Cô lập DNN (UPF/VLAN)</span>
-                  <span id="hud-trig-dnn-iso-tag" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">BẬT</span>
-                </button>
+                <div class="grid grid-cols-2 gap-1">
+                  <button id="hud-trig-dnn-iso" title="Bật/Tắt cô lập DNN giữa các nhà máy tại UPF/VLAN" class="w-full py-1.5 px-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10px] font-medium flex items-center justify-between gap-1 transition cursor-pointer">
+                    <span class="truncate">Cô lập DNN</span>
+                    <span id="hud-trig-dnn-iso-tag" class="font-mono text-[9px] px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold shrink-0">BẬT</span>
+                  </button>
+                  <button id="hud-trig-local-upf" title="Bật/Tắt Local UPF (Breakout về Local MEC vs rò rỉ ra MNO Data Center)" class="w-full py-1.5 px-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10px] font-medium flex items-center justify-between gap-1 transition cursor-pointer">
+                    <span class="truncate">Local UPF</span>
+                    <span id="hud-trig-local-upf-tag" class="font-mono text-[9px] px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold shrink-0">MEC</span>
+                  </button>
+                </div>
                 <button id="hud-trig-dnn" class="w-full py-1.5 px-2.5 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/40 text-purple-200 text-[11px] font-medium flex items-center justify-between transition cursor-pointer">
                   <span>2. Test truy cập chéo DNN (A→B)</span>
                   <span id="hud-trig-dnn-badge" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-purple-950 text-purple-300">E=0</span>
@@ -492,6 +500,22 @@
         };
       }
 
+      // Demo Trigger 2a-bis: Toggle Local UPF (Local MEC breakout vs Public MNO leak)
+      const localUpfBtn = this.container.querySelector('#hud-trig-local-upf');
+      if (localUpfBtn) {
+        localUpfBtn.onclick = () => {
+          this.localUpfEnabled = !this.localUpfEnabled;
+          this._syncStaticControls();
+          this.callbacks.onToggleLocalUpf(this.localUpfEnabled);
+          this.notifyToast(
+            this.localUpfEnabled
+              ? 'Đã khôi phục Local UPF — Data A..D đi đúng luồng vào Server riêng tại Local MEC (khóa VLAN).'
+              : 'CẢNH BÁO PUBLIC LEAK: Tắt luồng Local UPF — Data A..D đi thẳng ra Data Center nhà mạng (MNO) thay vì vào Local MEC!',
+            this.localUpfEnabled ? 'success' : 'danger'
+          );
+        };
+      }
+
       // Demo Trigger 2b: Cross-DNN Attack F1 -> F2
       const dnnBtn = this.container.querySelector('#hud-trig-dnn');
       if (dnnBtn) {
@@ -640,38 +664,52 @@
       }
       const dnnIsoTag = this.container.querySelector('#hud-trig-dnn-iso-tag');
       if (dnnIsoTag) {
-        dnnIsoTag.textContent = cfg.dnnIsolationEnabled ? 'BẬT' : 'TẮT (Test lỗi)';
+        dnnIsoTag.textContent = cfg.dnnIsolationEnabled ? 'BẬT' : 'TẮT';
         dnnIsoTag.className = cfg.dnnIsolationEnabled
-          ? 'font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold'
-          : 'font-mono text-[10px] px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 font-bold';
+          ? 'font-mono text-[9px] px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold shrink-0'
+          : 'font-mono text-[9px] px-1 py-0.5 rounded bg-rose-500/30 text-rose-200 font-bold shrink-0';
+      }
+      const localUpfTag = this.container.querySelector('#hud-trig-local-upf-tag');
+      if (localUpfTag) {
+        localUpfTag.textContent = this.localUpfEnabled ? 'MEC' : 'MNO LEAK';
+        localUpfTag.className = this.localUpfEnabled
+          ? 'font-mono text-[9px] px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold shrink-0'
+          : 'font-mono text-[9px] px-1 py-0.5 rounded bg-rose-500/35 text-rose-200 font-bold shrink-0';
       }
 
       this._renderFactoriesList();
     }
 
     /**
-     * Render 4 SME factory control rows (ON/OFF, Camera +/- with CAC check, AGV/IoT status).
+     * Render 4 SME factory control rows (ON/OFF, Camera/AGV/IoT +/- with CAC check).
      */
     _renderFactoriesList() {
       const box = this.container.querySelector('#hud-factories-box');
       if (!box) return;
       const snap = this.engine.getSnapshot();
 
-      let totalActiveCams = 0;
+      let totalCams = 0;
+      let totalAgvs = 0;
+      let totalSensors = 0;
       box.innerHTML = PARK5G_SPEC.FACTORY_IDS.map((fid, i) => {
         const f = snap.factories[fid];
-        if (f.enabled) totalActiveCams += f.cameras;
+        if (f.enabled) {
+          totalCams += f.cameras;
+          totalAgvs += f.agvs;
+          totalSensors += f.sensors;
+        }
         return `
           <div class="rounded-xl px-2 py-1 border transition ${
             f.enabled ? 'bg-slate-950/75 border-slate-700/80' : 'bg-slate-950/30 border-slate-800/60 opacity-55'
           }">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="w-2 h-2 rounded-full ${f.enabled ? 'bg-cyan-400' : 'bg-slate-600'}"></span>
-                <span class="text-xs font-semibold text-white">${FACTORY_DISPLAY[fid]?.name || ('Nhà máy ' + (i + 1))}</span>
-                <span class="text-[9px] font-mono text-slate-500 truncate">${FACTORY_DISPLAY[fid]?.dnn || f.dnn}</span>
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1 min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0 ${f.enabled ? 'bg-cyan-400' : 'bg-slate-600'}"></span>
+                <span class="text-[11px] font-semibold text-white shrink-0">${FACTORY_DISPLAY[fid]?.name || ('Nhà máy ' + (i + 1))}</span>
+                <span class="text-[8.5px] font-mono text-slate-500 truncate">${FACTORY_DISPLAY[fid]?.dnn || f.dnn}</span>
+                <span class="text-[8.5px] font-mono text-cyan-400/80 shrink-0">@${f.cameraBitrateMbps}M</span>
               </div>
-              <button data-hud-f-toggle="${fid}" class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border transition cursor-pointer ${
+              <button data-hud-f-toggle="${fid}" class="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold border transition cursor-pointer shrink-0 ${
                 f.enabled
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
                   : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
@@ -679,16 +717,30 @@
                 ${f.enabled ? 'ON' : 'OFF'}
               </button>
             </div>
-            <div class="mt-1 flex items-center justify-between gap-2 text-[10px] font-mono">
-              <div class="flex items-center gap-1">
-                <span class="text-slate-400">Cam:</span>
-                <button data-fid="${fid}" data-hud-cam-op="-1" class="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center cursor-pointer">-</button>
-                <span class="w-5 text-center font-bold text-cyan-300">${f.cameras}</span>
-                <button data-fid="${fid}" data-hud-cam-op="1" class="w-5 h-5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 border border-cyan-500/40 flex items-center justify-center cursor-pointer">+</button>
-                <span class="text-[9px] text-slate-400">@${f.cameraBitrateMbps}M</span>
+            <div class="grid grid-cols-3 gap-1 mt-1 text-[9.5px] font-mono">
+              <div class="flex items-center justify-between gap-0.5 rounded bg-slate-900/70 px-1 py-0.5 border border-slate-800/80">
+                <span class="text-cyan-400 text-[8.5px] shrink-0">Cam</span>
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button data-fid="${fid}" data-hud-dev="cameras" data-delta="-1" title="Giảm 1 Camera AI" class="w-4 h-4 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center cursor-pointer leading-none">-</button>
+                  <span class="min-w-[12px] text-center font-bold text-cyan-300 tabular-nums">${f.cameras}</span>
+                  <button data-fid="${fid}" data-hud-dev="cameras" data-delta="1" title="Thêm 1 Camera AI" class="w-4 h-4 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 border border-cyan-500/40 flex items-center justify-center cursor-pointer leading-none">+</button>
+                </div>
               </div>
-              <div class="text-[9px] text-slate-400 truncate">
-                <span class="text-amber-300">${f.agvs} AGV</span> · <span class="text-emerald-300">${f.sensors} IoT</span>
+              <div class="flex items-center justify-between gap-0.5 rounded bg-slate-900/70 px-1 py-0.5 border border-slate-800/80">
+                <span class="text-amber-400 text-[8.5px] shrink-0">AGV</span>
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button data-fid="${fid}" data-hud-dev="agvs" data-delta="-1" title="Giảm 1 Xe AGV" class="w-4 h-4 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center cursor-pointer leading-none">-</button>
+                  <span class="min-w-[12px] text-center font-bold text-amber-300 tabular-nums">${f.agvs}</span>
+                  <button data-fid="${fid}" data-hud-dev="agvs" data-delta="1" title="Thêm 1 Xe AGV" class="w-4 h-4 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border border-amber-500/40 flex items-center justify-center cursor-pointer leading-none">+</button>
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-0.5 rounded bg-slate-900/70 px-1 py-0.5 border border-slate-800/80">
+                <span class="text-emerald-400 text-[8.5px] shrink-0">IoT</span>
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button data-fid="${fid}" data-hud-dev="sensors" data-delta="-250" title="Giảm 250 cảm biến IoT" class="w-4 h-4 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center justify-center cursor-pointer leading-none">-</button>
+                  <span class="min-w-[20px] text-center font-bold text-emerald-300 text-[8.5px] tabular-nums">${f.sensors}</span>
+                  <button data-fid="${fid}" data-hud-dev="sensors" data-delta="250" title="Thêm 250 cảm biến IoT" class="w-4 h-4 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-500/40 flex items-center justify-center cursor-pointer leading-none">+</button>
+                </div>
               </div>
             </div>
           </div>
@@ -696,7 +748,7 @@
       }).join('');
 
       const totalCamsEl = this.container.querySelector('#hud-total-cams');
-      if (totalCamsEl) totalCamsEl.textContent = `${totalActiveCams} Cam`;
+      if (totalCamsEl) totalCamsEl.textContent = `${totalCams}C · ${totalAgvs}A · ${totalSensors} IoT`;
 
       // Bind toggle ON/OFF (re-enabling OFF -> ON MUST pass through Admission Control in CAC mode)
       box.querySelectorAll('[data-hud-f-toggle]').forEach((btn) => {
@@ -735,37 +787,49 @@
         };
       });
 
-      // Bind Camera +/- (enforces Admission Control automatically when in CAC mode)
-      box.querySelectorAll('[data-hud-cam-op]').forEach((btn) => {
+      // Unified handler for Camera AI (±1), AGV (±1), and IoT (±250) with CAC enforcement
+      const devLabels = { cameras: 'camera', agvs: 'AGV', sensors: 'IoT' };
+      box.querySelectorAll('[data-hud-dev]').forEach((btn) => {
         btn.onclick = () => {
           const fid = btn.getAttribute('data-fid');
-          const delta = parseInt(btn.getAttribute('data-hud-cam-op'), 10);
-          const curCams = this.engine.config.factories[fid].cameras;
+          const dev = btn.getAttribute('data-hud-dev');
+          const delta = parseInt(btn.getAttribute('data-delta'), 10);
+          if (!fid || !dev || !Number.isFinite(delta)) return;
+
+          const curVal = this.engine.config.factories[fid][dev] || 0;
+          const label = devLabels[dev] || dev;
 
           if (delta > 0 && this.engine.config.mode === 'CAC') {
-            const res = this.engine.evaluateAdmission({ factoryId: fid, addCameras: delta });
+            const proposal = {
+              factoryId: fid,
+              addCameras: dev === 'cameras' ? delta : 0,
+              addAgvs: dev === 'agvs' ? delta : 0,
+              addSensors: dev === 'sensors' ? delta : 0,
+            };
+            const res = this.engine.evaluateAdmission(proposal);
             this.callbacks.onCacDecision(res);
+
             if (res.decision === 'ACCEPT') {
-              this.engine.setConfig({ factories: { [fid]: { enabled: true, cameras: curCams + delta } } });
-              this.notifyToast(`CAC ACCEPT: Đã thêm +${delta} camera vào ${formatFactoryName(fid)}.`, 'success');
+              this.engine.setConfig({ factories: { [fid]: { enabled: true, [dev]: curVal + delta } } });
+              this.notifyToast(`CAC ACCEPT: Đã thêm +${delta} ${label} vào ${formatFactoryName(fid)}.`, 'success');
             } else if (res.decision === 'DEGRADE') {
               const updated = {};
               for (const id of PARK5G_SPEC.FACTORY_IDS) {
                 updated[id] = { cameraBitrateMbps: res.suggestedBitrateMbps };
               }
               updated[fid].enabled = true;
-              updated[fid].cameras = curCams + delta;
+              updated[fid][dev] = curVal + delta;
               this.engine.setConfig({
                 factories: updated,
                 sensorWindowSec: res.deferIotToSec || this.engine.config.sensorWindowSec,
               });
-              this.notifyToast(`CAC DEGRADE: Đã hạ nén còn ${res.suggestedBitrateMbps} Mbps/cam để giữ 7/7 SLA.`, 'warn');
+              this.notifyToast(`CAC DEGRADE: Đã thêm +${delta} ${label} kèm hạ nén còn ${res.suggestedBitrateMbps} Mbps/cam để giữ 7/7 SLA.`, 'warn');
             } else {
-              this.notifyToast(`CAC REJECT (${res.reasonCode}): Từ chối thêm camera để bảo vệ SLA!`, 'danger');
+              this.notifyToast(`CAC REJECT (${res.reasonCode}): Từ chối thêm +${delta} ${label} tại ${formatFactoryName(fid)} để bảo vệ SLA!`, 'danger');
             }
           } else {
-            const nextCams = Math.max(0, curCams + delta);
-            this.engine.setConfig({ factories: { [fid]: { cameras: nextCams } } });
+            const nextVal = Math.max(0, curVal + delta);
+            this.engine.setConfig({ factories: { [fid]: { [dev]: nextVal } } });
           }
 
           this._syncStaticControls();
