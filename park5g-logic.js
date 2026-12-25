@@ -241,17 +241,12 @@ window.Core = { getLoad, simulate };
 
 /* 5. NỐI LOGIC VỚI WEB VÀ HIỆU ỨNG */
 (function () {
-  const box = document.createElement('div');
-  box.style.cssText = 'position:absolute;z-index:3;top:8px;left:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px';
-  box.innerHTML = '<select><option value="fifo">FIFO</option><option value="prio" selected>Priority</option><option value="ac">Priority + Admission</option></select><div></div>';
-  document.getElementById('view').appendChild(box);
-  const select = box.querySelector('select'), out = box.querySelector('div');
+  let mode = 'prio';
 
   function run() {
     const cfg = Park5G.getConfig();
     for (const k in cfg) cfg[k].iot *= 1000; // 1 khối trên web = 1000 cảm biến
 
-    const mode = select.value;
     const load = Core.getLoad(cfg);
     const r = Core.simulate(mode, cfg, 1, 3);
     const fx = window.Park5GEffects;
@@ -265,12 +260,22 @@ window.Core = { getLoad, simulate };
       fx.setSliceState('mmtc', state(r.iotTimely !== null && r.iotTimely < 99));
     }
 
-    const f = v => v === null ? '-' : v.toFixed(1);
-    out.innerHTML = `Tải yêu cầu: ${f(load.mbps)} / 85 Mbps<br>Thông lượng: ${f(r.throughput)} Mbps<br>
-      Trễ AGV p99: ${f(r.p99)} ms<br>Mất gói: ${f(r.loss)} %<br>IoT đúng hạn: ${f(r.iotTimely)} %` +
-      (r.rejected ? `<br>Bị từ chối: ${r.rejected.cam} camera, ${r.rejected.uav} drone` : '');
+    // Gửi số liệu cho dashboard (trang cha)
+    if (window.parent !== window) window.parent.postMessage({
+      type: 'park5g:stats', mode, config: Park5G.getConfig(), devices: cfg,
+      load: load.mbps, limit: load.limit, throughput: r.throughput, p99: r.p99,
+      loss: r.loss, iotTimely: r.iotTimely, rejected: r.rejected
+    }, '*');
   }
 
-  select.onchange = run;
+  // Nhận lệnh từ dashboard: đổi chế độ lập lịch hoặc khôi phục cấu hình
+  window.addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== window.parent || !m || m.type !== 'park5g:apply') return;
+    if (m.mode) mode = m.mode;
+    if (m.config) Park5G.setConfig(m.config); else run();
+  });
+
+  if (window.parent !== window) window.parent.postMessage({ type: 'park5g:ready' }, '*');
   Park5G.onConfigChange(run);
 })();

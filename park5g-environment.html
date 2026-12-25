@@ -247,6 +247,7 @@ listeners.push(renderPanel);renderPanel();
 /* API cho bạn phụ trách hiệu ứng */
 window.Park5G={scene,camera:cam,anchors,paths,agvs,devices,select,setOpen,
   getConfig:()=>copy(config),
+  setConfig:c=>{for(const k in F){Object.assign(config[k],c[k]);build(k,config[k])}refresh();cfgListeners.forEach(fn=>fn(config,{factory:null}))},
   onConfigChange:fn=>{cfgListeners.push(fn);fn(config,{factory:null})},
   onUpdate:fn=>updaters.push(fn),          // fn(dt giây)
   onViewChange:fn=>listeners.push(fn),     // fn({factory, open})
